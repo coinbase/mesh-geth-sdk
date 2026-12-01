@@ -102,6 +102,21 @@ func TestConstruction_ContractCallData(t *testing.T) {
 			methodArgs:    []string{"0x12345"},
 			expectedError: errors.New("invalid method arguments"),
 		},
+		"error: uint256 arg in hex": {
+			methodSig:     "transfer(address,uint256)",
+			methodArgs:    []string{"0x4e7E5249d2Cb9255367C716e1452752A1390e44A", "0x10"},
+			expectedError: errors.New(`failed to parse uint256 argument: invalid base-10 integer "0x10"`),
+		},
+		"error: uint256 arg with decimals": {
+			methodSig:     "transfer(address,uint256)",
+			methodArgs:    []string{"0x4e7E5249d2Cb9255367C716e1452752A1390e44A", "1.5"},
+			expectedError: errors.New(`failed to parse uint256 argument: invalid base-10 integer "1.5"`),
+		},
+		"error: int256 arg is not a number": {
+			methodSig:     "set(int256)",
+			methodArgs:    []string{"abc"},
+			expectedError: errors.New(`failed to parse int256 argument: invalid base-10 integer "abc"`),
+		},
 		"error: pass wrong number of arguments to the method": {
 			methodSig:     "pause(uint256)",
 			methodArgs:    []string{"1", "2"},

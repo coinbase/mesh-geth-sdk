@@ -185,8 +185,10 @@ func encodeMethodArgsStrings(methodID []byte, methodSig string, methodArgs []str
 			}
 		case strings.HasPrefix(v, "uint") || strings.HasPrefix(v, "int"):
 			{
-				value := new(big.Int)
-				value.SetString(methodArgs[i], base)
+				value, ok := new(big.Int).SetString(methodArgs[i], base)
+				if !ok {
+					return nil, fmt.Errorf("failed to parse %s argument: invalid base-10 integer %q", v, methodArgs[i])
+				}
 				argData = value
 			}
 		case v == "bytes32":
