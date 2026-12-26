@@ -506,25 +506,14 @@ func (ec *SDKClient) TraceReplayBlockTransactions(ctx context.Context, hsh strin
 			continue
 		}
 
-		for _, child := range result.Trace {
+		// Flatten per transaction so that revert status is resolved against
+		// the call tree of the transaction the trace belongs to.
+		flattened := FlattenOpenEthTraces(result, []*FlatCall{})
+		for i, child := range result.Trace {
 			if child.TransactionHash == "" {
 				continue
 			}
-			action := child.Action
-			traceType := action.Type
-			if traceType == "" {
-				traceType = child.Type
-			}
-			flattenCall := &FlatCall{
-				Type:    traceType,
-				From:    action.From,
-				To:      action.To,
-				Value:   action.Value,
-				GasUsed: action.GasUsed,
-				// Revert:       t.Revert,
-				// ErrorMessage: t.ErrorMessage,
-			}
-			m[child.TransactionHash] = append(m[child.TransactionHash], flattenCall)
+			m[child.TransactionHash] = append(m[child.TransactionHash], flattened[i])
 		}
 	}
 	return m, nil

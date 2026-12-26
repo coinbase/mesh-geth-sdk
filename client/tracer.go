@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"strconv"
+	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -220,6 +222,12 @@ type OpenEthTrace struct {
 	Action          OpenEthAction `json:"action"`
 	Type            string        `json:"type"`
 	TransactionHash string        `json:"transactionHash"`
+	// TraceAddress is the position of the trace in the call tree: the root
+	// trace has an empty address and each child appends its index.
+	TraceAddress []int `json:"traceAddress"`
+	// Error is set when the call failed. State changes made by a failed call,
+	// and by all of its subtraces, are rolled back.
+	Error string `json:"error"`
 }
 
 type OpenEthAction struct {
@@ -294,24 +302,60 @@ func (t *OpenEthAction) UnmarshalJSON(input []byte) error {
 	return nil
 }
 
-// flattenTraces recursively flattens all traces.
+// FlattenOpenEthTraces flattens the traces of a single transaction.
+//
+// A trace is marked as reverted when it reports an error or when any of its
+// ancestors (as identified by the trace address) reported one, because the
+// EVM rolls back a failed call together with everything it called.
 func FlattenOpenEthTraces(data *OpenEthTraceCall, flattened []*FlatCall) []*FlatCall {
+	// reverted maps the trace address of each failed trace to its error.
+	reverted := make(map[string]string)
 	for _, child := range data.Trace {
+		revert, errorMessage := openEthTraceRevert(child, reverted)
+		if revert {
+			reverted[openEthTraceAddressKey(child.TraceAddress)] = errorMessage
+		}
+
 		action := child.Action
 		traceType := action.Type
 		if traceType == "" {
 			traceType = child.Type
 		}
 		flattenCall := &FlatCall{
-			Type:    traceType,
-			From:    action.From,
-			To:      action.To,
-			Value:   action.Value,
-			GasUsed: action.GasUsed,
-			// Revert:       t.Revert,
-			// ErrorMessage: t.ErrorMessage,
+			Type:         traceType,
+			From:         action.From,
+			To:           action.To,
+			Value:        action.Value,
+			GasUsed:      action.GasUsed,
+			Revert:       revert,
+			ErrorMessage: errorMessage,
 		}
 		flattened = append(flattened, flattenCall)
 	}
 	return flattened
+}
+
+// openEthTraceRevert reports whether a trace was rolled back, either because
+// it failed itself or because one of its ancestors did, along with the error
+// to surface. A trace without an error inherits the error of its closest
+// failed ancestor.
+func openEthTraceRevert(trace OpenEthTrace, reverted map[string]string) (bool, string) {
+	if trace.Error != "" {
+		return true, trace.Error
+	}
+	for depth := len(trace.TraceAddress) - 1; depth >= 0; depth-- {
+		if errorMessage, ok := reverted[openEthTraceAddressKey(trace.TraceAddress[:depth])]; ok {
+			return true, errorMessage
+		}
+	}
+	return false, ""
+}
+
+// openEthTraceAddressKey returns a map key for a trace address.
+func openEthTraceAddressKey(traceAddress []int) string {
+	parts := make([]string, len(traceAddress))
+	for i, index := range traceAddress {
+		parts[i] = strconv.Itoa(index)
+	}
+	return strings.Join(parts, ",")
 }
