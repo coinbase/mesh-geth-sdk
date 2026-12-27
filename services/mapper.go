@@ -219,20 +219,19 @@ func TraceOps(
 			metadata["error"] = trace.ErrorMessage
 		}
 
-		var zeroValue bool
-		if trace.Value.Sign() == 0 {
-			zeroValue = true
-		}
-
-		// Skip all 0 value CallType operations (TODO: make optional to include)
-		//
-		// We can't continue here because we may need to adjust our destroyed
-		// accounts map if a CallTYpe operation resurrects an account.
-		shouldAdd := true
 		traceType := strings.ToUpper(trace.Type)
-		if zeroValue && sdkTypes.CallType(trace.Type) {
-			shouldAdd = false
+		value := trace.Value
+		// These call frames do not move native value, even when the tracer
+		// reports a value inherited from the calling context.
+		switch traceType {
+		case sdkTypes.CallCodeOpType, sdkTypes.DelegateCallOpType, sdkTypes.StaticCallOpType:
+			continue
 		}
+		if value == nil {
+			value = new(big.Int)
+		}
+		zeroValue := value.Sign() == 0
+		shouldAdd := !zeroValue || !sdkTypes.CallType(traceType)
 
 		// Checksum addresses
 		from := evmClient.MustChecksum(trace.From.String())
@@ -249,7 +248,7 @@ func TraceOps(
 					Address: from,
 				},
 				Amount: &RosettaTypes.Amount{
-					Value:    new(big.Int).Neg(trace.Value).String(),
+					Value:    new(big.Int).Neg(value).String(),
 					Currency: sdkTypes.Currency,
 				},
 				Metadata: metadata,
@@ -259,7 +258,7 @@ func TraceOps(
 			} else {
 				_, destroyed := destroyedAccounts[from]
 				if destroyed && opStatus == sdkTypes.SuccessStatus {
-					destroyedAccounts[from] = new(big.Int).Sub(destroyedAccounts[from], trace.Value)
+					destroyedAccounts[from] = new(big.Int).Sub(destroyedAccounts[from], value)
 				}
 			}
 
@@ -296,7 +295,7 @@ func TraceOps(
 
 		// If the account is resurrected, we remove it from
 		// the destroyed accounts map.
-		if sdkTypes.CreateType(traceType) {
+		if opStatus == sdkTypes.SuccessStatus && sdkTypes.CreateType(traceType) {
 			delete(destroyedAccounts, to)
 		}
 
@@ -317,7 +316,7 @@ func TraceOps(
 					Address: to,
 				},
 				Amount: &RosettaTypes.Amount{
-					Value:    trace.Value.String(),
+					Value:    value.String(),
 					Currency: sdkTypes.Currency,
 				},
 				Metadata: metadata,
@@ -328,7 +327,7 @@ func TraceOps(
 			} else {
 				_, destroyed := destroyedAccounts[to]
 				if destroyed && opStatus == sdkTypes.SuccessStatus {
-					destroyedAccounts[to] = new(big.Int).Add(destroyedAccounts[to], trace.Value)
+					destroyedAccounts[to] = new(big.Int).Add(destroyedAccounts[to], value)
 				}
 			}
 
@@ -416,7 +415,7 @@ func Erc20Ops(
 		}
 	}
 
-	if len(transferLog.Topics) == TopicsInErc20Transfer {
+	if len(transferLog.Topics) == TopicsInErc20Transfer && event.Hex() == evmClient.Erc20LogTopicMap[evmClient.Erc20TransferLogTopic] {
 		addressFrom := transferLog.Topics[1]
 		addressTo := transferLog.Topics[2]
 
@@ -448,34 +447,32 @@ func Erc20Ops(
 			return ops
 		}
 
-		if event.Hex() == evmClient.Erc20LogTopicMap[evmClient.Erc20TransferLogTopic] {
-			sendingOp := RosettaTypes.Operation{
-				OperationIdentifier: &RosettaTypes.OperationIdentifier{
+		sendingOp := RosettaTypes.Operation{
+			OperationIdentifier: &RosettaTypes.OperationIdentifier{
+				Index: opsLen,
+			},
+			Status:  RosettaTypes.String(sdkTypes.SuccessStatus),
+			Type:    sdkTypes.OpErc20Transfer,
+			Amount:  evmClient.Erc20Amount(transferLog.Data, contractAddress, currency.Symbol, currency.Decimals, true),
+			Account: evmClient.Account(evmClient.ConvertEVMTopicHashToAddress(&addressFrom)),
+		}
+		receiptOp := RosettaTypes.Operation{
+			OperationIdentifier: &RosettaTypes.OperationIdentifier{
+				Index: opsLen + 1,
+			},
+			Status:  RosettaTypes.String(sdkTypes.SuccessStatus),
+			Type:    sdkTypes.OpErc20Transfer,
+			Amount:  evmClient.Erc20Amount(transferLog.Data, contractAddress, currency.Symbol, currency.Decimals, false),
+			Account: evmClient.Account(evmClient.ConvertEVMTopicHashToAddress(&addressTo)),
+			RelatedOperations: []*RosettaTypes.OperationIdentifier{
+				{
 					Index: opsLen,
 				},
-				Status:  RosettaTypes.String(sdkTypes.SuccessStatus),
-				Type:    sdkTypes.OpErc20Transfer,
-				Amount:  evmClient.Erc20Amount(transferLog.Data, contractAddress, currency.Symbol, currency.Decimals, true),
-				Account: evmClient.Account(evmClient.ConvertEVMTopicHashToAddress(&addressFrom)),
-			}
-			receiptOp := RosettaTypes.Operation{
-				OperationIdentifier: &RosettaTypes.OperationIdentifier{
-					Index: opsLen + 1,
-				},
-				Status:  RosettaTypes.String(sdkTypes.SuccessStatus),
-				Type:    sdkTypes.OpErc20Transfer,
-				Amount:  evmClient.Erc20Amount(transferLog.Data, contractAddress, currency.Symbol, currency.Decimals, false),
-				Account: evmClient.Account(evmClient.ConvertEVMTopicHashToAddress(&addressTo)),
-				RelatedOperations: []*RosettaTypes.OperationIdentifier{
-					{
-						Index: opsLen,
-					},
-				},
-			}
-			ops = append(ops, &sendingOp)
-			ops = append(ops, &receiptOp)
-			return ops
+			},
 		}
+		ops = append(ops, &sendingOp)
+		ops = append(ops, &receiptOp)
+		return ops
 	}
 
 	return ops
