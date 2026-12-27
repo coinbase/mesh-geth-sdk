@@ -23,14 +23,8 @@ jobs:
         with:
           python-version: "3.10"
 
-      - name: Install Docker Compose via Package Manager
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y docker-compose
-        shell: bash
-
       - name: Verify Docker Compose Installation
-        run: docker-compose --version
+        run: docker compose version
         shell: bash
 
       - name: Start a private ethereum network
