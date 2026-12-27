@@ -108,3 +108,21 @@ func TestTraceOpsSuccessfulSelfDestructThenRevertedCredit(t *testing.T) {
 	ops := TraceOps(calls, 0)
 	assert.Empty(t, destructOps(ops))
 }
+
+func TestTraceOpsOnlyMapsValueTransferringCalls(t *testing.T) {
+	value := big.NewInt(7)
+	ops := TraceOps([]*evmClient.FlatCall{
+		{Type: "delegatecall", From: traceOuter, To: traceContract, Value: value},
+		{Type: "CALLCODE", From: traceOuter, To: traceWrapper, Value: value},
+		{Type: "StaticCall", From: traceOuter, To: traceWrapper, Value: value},
+		{Type: "call", From: traceOuter, To: traceWrapper},
+		{Type: "CALL", From: traceOuter, To: traceBenef, Value: value},
+	}, 4)
+	if assert.Len(t, ops, 2) {
+		assert.Equal(t, int64(4), ops[0].OperationIdentifier.Index)
+		assert.Equal(t, "-7", ops[0].Amount.Value)
+		assert.Equal(t, traceBenef.Hex(), ops[1].Account.Address)
+		assert.Equal(t, "7", ops[1].Amount.Value)
+	}
+	assert.Equal(t, int64(7), value.Int64())
+}
